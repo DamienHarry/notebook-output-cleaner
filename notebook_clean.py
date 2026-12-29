@@ -39,26 +39,67 @@ def clean_notebook(document):
     return notebook, {"code_cells": code_cells, "outputs": outputs, "widget_state": widget_state}
 
 
+def unique_properties(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate JSON property")
+        result[key] = value
+    return result
+
+
+def invalid_number(value):
+    raise ValueError("non-standard numeric constant")
+
+
+def read_notebook(path):
+    raw = sys.stdin.buffer.read() if str(path) == "-" else path.read_bytes()
+    return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_properties,
+                      parse_constant=invalid_number)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path, help="input .ipynb")
-    parser.add_argument("-o", "--output", type=Path, help="new output path (default: stdout)")
-    parser.add_argument("--summary", action="store_true", help="report removed output to stderr")
+    parser.add_argument("input", type=Path, nargs="+", help="input .ipynb or - for stdin")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("-o", "--output", type=Path, help="new output path (default: stdout)")
+    actions.add_argument("--check", action="store_true",
+                         help="check one or more inputs without writing (0 clean, 1 dirty, 2 error)")
+    parser.add_argument("--summary", action="store_true", help="report counts to stderr")
     args = parser.parse_args(argv)
-    try:
-        with args.input.open(encoding="utf-8-sig") as source:
-            notebook, stats = clean_notebook(json.load(source))
-        result = json.dumps(notebook, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
-        if args.output is None:
-            sys.stdout.write(result)
-        else:
-            with args.output.open("x", encoding="utf-8", newline="\n") as destination:
-                destination.write(result)
-        if args.summary:
-            print(json.dumps(stats), file=sys.stderr)
-    except (OSError, ValueError, TypeError, RecursionError) as error:
-        parser.exit(1, f"{parser.prog}: {error}\n")
-    return 0
+    if len(args.input) > 1 and not args.check:
+        parser.error("multiple notebooks require --check")
+    if args.input.count(Path("-")) > 1:
+        parser.error("stdin can be read only once")
+
+    status = 0
+    for path in args.input:
+        try:
+            original = read_notebook(path)
+            notebook, stats = clean_notebook(original)
+            # Validate the entire output before opening a destination, including
+            # numbers such as 1e999 that may overflow during JSON parsing.
+            result = (json.dumps(notebook, ensure_ascii=False, indent=1,
+                                 allow_nan=False) + "\n").encode("utf-8")
+            if args.check:
+                changed = notebook != original
+                if changed:
+                    status = max(status, 1)
+                    print(f"{path}: needs cleaning", file=sys.stderr)
+                if args.summary:
+                    print(json.dumps(dict(stats, path=str(path), changed=changed)), file=sys.stderr)
+                continue
+            if args.output is None:
+                sys.stdout.buffer.write(result)
+            else:
+                with args.output.open("xb") as destination:
+                    destination.write(result)
+            if args.summary:
+                print(json.dumps(stats), file=sys.stderr)
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            print(f"{parser.prog}: {path}: {error}", file=sys.stderr)
+            status = 2 if args.check else 1
+    return status
 
 
 if __name__ == "__main__":
