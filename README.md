@@ -1,43 +1,108 @@
 # Notebook Output Cleaner
 
-A dependency-free Python CLI for clearing Jupyter outputs, execution counts, timing metadata and saved widget state. 清理 Jupyter 笔记本的输出与执行状态，保留源代码和 Markdown 附件。
+**Commit a clean notebook and keep your local results.** Strip execution state from a new copy or from the version already staged in Git. Keep uncommitted edits, plots and outputs in your working file.
 
-## Quick start
+[中文说明](README.zh-CN.md) · [Try the visual check](https://damienharry.github.io/ipynb-diff-desk/#clean) · [Download source](https://github.com/DamienHarry/notebook-output-cleaner/archive/refs/heads/main.zip) · [Tests](https://github.com/DamienHarry/notebook-output-cleaner/actions/workflows/verify.yml)
 
-Download `notebook_clean.py` and run it with Python 3.8 or newer.
+## Two clean copies, one wrong digit
+
+You staged a sensor calibration with `gain = 2`. Then you tried `gain = 3` locally. Cleaning the file on disk and staging it again would silently include the experiment. Both possible clean files are **1,369 bytes**.
+
+| Version | Source in cell 2 | Saved outputs | Bytes |
+| --- | --- | ---: | ---: |
+| [Staged snapshot](examples/staged.ipynb) | `gain = 2` | 2 | 2,177 |
+| [Working file](examples/working.ipynb) | `gain = 3` | 2 | 2,179 |
+| [Expected commit](examples/clean.ipynb) | `gain = 2` | 0 | 1,369 |
+| [Cleaned from disk by mistake](examples/wrong-clean.ipynb) | `gain = 3` | 0 | 1,369 |
+
+[Find the changed digit in Notebook Diff Desk](https://damienharry.github.io/ipynb-diff-desk/#clean). Or run the example with Python 3.8+ and Git in a disposable repository. This test stages, previews, cleans and commits the fixture in a temporary directory. It checks the actual commit and the untouched working file.
 
 ```sh
-python notebook_clean.py lesson.ipynb -o lesson-clean.ipynb --summary
-python notebook_clean.py lesson.ipynb > exported.ipynb
-python -m unittest -v test_notebook_clean
+python -B -m unittest -v test_staged.IndexTests.test_example_preview_apply_and_commit_use_only_the_staged_version
 ```
 
-The first command creates a new output file and reports counts to standard error. The tool refuses to overwrite an existing path passed with `-o`. Use different filenames when redirecting through a shell, which opens the target before Python starts.
+## Clean a single file
 
-## What is preserved
+Download [notebook_clean.py](notebook_clean.py). It uses the Python standard library. No Jupyter installation, Git or running kernel is required.
 
-The input file is read as UTF-8 (with or without a byte-order mark). Code sources, cell IDs, tags, Markdown attachments, raw cells and other metadata pass through. It supports nbformat 4. Cleaning is idempotent. Code, Markdown, attachments and custom metadata can still contain sensitive content, so review them before sharing a notebook.
+```sh
+python notebook_clean.py examples/staged.ipynb --preserve -o review.ipynb --summary
+python notebook_clean.py --check --preserve review.ipynb
+```
 
-## License
+The first command writes a new notebook and reports three changed code cells, two output blocks and 808 fewer bytes. The second exits 0. With `-o` the destination must be new. The default destination is stdout. Use `-` once for stdin. Shell redirection can truncate a file before Python starts, so use `-o` for new files.
 
-[MIT](./LICENSE).
+| Setting | When to use it |
+| --- | --- |
+| `--preserve` | Keep original UTF-8 bytes outside the edited fields and their separators. This includes a leading BOM, CRLF, escapes, trailing whitespace, decimal spelling and key order. |
+| Default | Reformat the complete JSON with one-space indentation and a trailing newline. Numeric values follow Python’s ordinary JSON conversion. |
+| `--summary` | Write JSON statistics to stderr. File checks include each path and change status. |
+
+## Clean only the staged version
+
+Keep [staged_notebooks.py](staged_notebooks.py) and `notebook_clean.py` together. Use Git 2.30+ in a trusted, locally available worktree. From the repository you want to inspect, replace `/tools/` with the directory holding the scripts. This mode always preserves formatting.
+
+**1. Inspect the index.** The default operation is a read-only check. Untracked files, deletions, unstaged edits and unchanged tracked notebooks are outside the selection.
+
+```sh
+python /tools/staged_notebooks.py --check --json
+```
+
+**2. Optionally inspect exact copies.** Choose a new private directory outside the worktree, with an existing parent. Only notebooks that need changes are written. The numbered files, such as `001-staged.ipynb` and `001-clean.ipynb`, include private content. Keep them local. Directory permissions depend on the operating system.
+
+```sh
+python /tools/staged_notebooks.py --preview ../private-notebook-review
+```
+
+**3. Update the index when ready.** Inspect the staged diff afterwards. Applying recalculates the plan from the current index. If anyone staged changes since your preview, preview again. Avoid concurrent staging.
+
+```sh
+python /tools/staged_notebooks.py --apply
+python /tools/staged_notebooks.py --check
+git diff --cached
+```
+
+Use a plain `git commit` after review. **`git add`, `git commit -a` and GUI “stage all” commands can put the local outputs and later edits back into the commit.** A working-tree change after cleaning is expected. If only execution state differed, the notebook may disappear from the staged diff.
+
+### What the Git command checks
+
+- Reads the staged Git blobs for added, modified and type-changed regular `.ipynb` files, including renamed destinations, even if a file is missing on disk. It respects an alternate index. The working notebook stays untouched.
+- Stops for conflicts, non-regular notebook entries, invalid JSON or unsupported notebooks, including LFS pointer text. Limits are 256 selected notebooks, 16 MiB per file and 64 MiB combined. Allow additional memory for parsing and the in-memory patch.
+- Validates every selected notebook, checks the full patch against the index, checks for changes in the selection, then calls `git apply --cached` once for the update. It re-reads each selected mode and blob to confirm the result. The tool never calls `git add` or changes Git configuration.
+- If Git reports a problem, inspect `git diff --cached` before retrying. A verification error **after** the update means the index may already have changed. A separate process can modify the index between commands.
+- Default reports identify files by number in Git path byte order. Add `--names` only for private use. `--json` returns counts and byte sizes under `notebook-stage/1`. Summary counts describe the inputs, even after a successful apply.
 
 ## Check notebooks before a commit
 
-Use Python 3.8+ in CI or a local Git hook. Checking compares the parsed notebook with the cleaned copy, so a formatting-only difference is harmless. The command reads every input, writes diagnostics to stderr and never modifies files.
+For a local hook, run `python /tools/staged_notebooks.py --check` using a trusted script path. For CI, a fresh checkout often has no staged changes. Check the files explicitly instead.
 
 ```sh
-python notebook_clean.py --check --summary lesson.ipynb demo.ipynb
-git show :lesson.ipynb | python notebook_clean.py --check -
-python -m unittest -v
+python notebook_clean.py --check --preserve --summary lesson.ipynb demo.ipynb
+git show :lesson.ipynb | python notebook_clean.py --check --preserve -
 ```
 
-| Exit code with `--check` | Meaning |
-| --- | --- |
-| 0 | All inputs already clean |
-| 1 | At least one notebook would change |
-| 2 | Read or validation error, even if another input needs cleaning |
+| Exit status | Check mode | Git preview or apply |
+| ---: | --- | --- |
+| 0 | Already clean or no selected notebooks | Completed |
+| 1 | At least one notebook needs cleaning | — |
+| 2 | Usage, input or Git error | Inspect the diagnostic and index |
 
-`-` reads UTF-8 from stdin once. Use `--summary` for counts, paths and a per-file `changed` flag. Errors and paths may appear in build logs. Duplicate JSON keys and nonstandard numeric constants are rejected. Use strings for high-precision decimal data. The tool checks the fields used for cleaning and does not validate the entire Jupyter schema.
+The single-file writing command uses 1 for a read or write failure. Batch checks read every input and give errors priority. Paths appear in file-mode diagnostics.
 
-**在提交前检查笔记本**　用 `python notebook_clean.py --check a.ipynb b.ipynb` 批量检查。退出码 0 表示干净，1 表示需要清理，2 表示读取或格式错误。只检查时不会改动原文件。清理后可用 [Notebook Diff Desk](https://damienharry.github.io/ipynb-diff-desk/) 核对源码。
+## What stays in the notebook
+
+The cleaner clears code-cell `outputs`, resets `execution_count` to `null` and removes code-cell `metadata.execution` and top-level `metadata.widgets`. Missing output and count fields are supplied. Clean inputs are byte-stable in preserve mode. The byte editor verifies its result against a separate object-level transformation.
+
+The source, Markdown, raw cells, IDs, tags, **attachments** and other metadata stay. They may contain sensitive content. Review them before sharing. Only open notebooks from trusted sources in a notebook client. These scripts never run notebook code.
+
+Inputs are UTF-8 [nbformat 4](https://nbformat.readthedocs.io/en/latest/format_description.html) JSON. Duplicate keys and nonstandard numeric constants are rejected. Preserve mode requires code, Markdown or raw cells with string or string-array sources and object metadata when present. The checks cover the edited fields and structure, not the entire Jupyter schema.
+
+## Development
+
+```sh
+python -B -m unittest -v
+```
+
+Git tests use disposable repositories and skip if Git is unavailable. [The example generator](examples/create.py) reproduces the four notebooks, including the Markdown attachment and high-precision calibration value. [Notebook Diff Desk](https://github.com/DamienHarry/ipynb-diff-desk) provides an independently implemented, offline browser and Node.js verifier for preserve mode.
+
+[MIT license](LICENSE) · [More tools](https://damienharry.github.io/DamienHarry/tools.html)

@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   test:
-    name: Check notebook transforms and CLI behavior
+    name: Check notebook transforms, CLI and Git staging
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -19,4 +19,5 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-      - run: python -B -m unittest test_cli.py test_notebook_clean.py
+      - run: python -B -m unittest test_cli.py test_examples.py test_notebook_clean.py test_preserve.py test_staged.py
+      - run: python -B notebook_clean.py --check --preserve examples/clean.ipynb

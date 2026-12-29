@@ -1,4 +1,5 @@
 """Black-box tests for cleaning and read-only checks."""
+
 import json
 from pathlib import Path
 import subprocess
@@ -11,13 +12,19 @@ TOOL = Path(__file__).with_name("notebook_clean.py").absolute()
 
 
 def run(*args, data=b""):
-    return subprocess.run([sys.executable, str(TOOL), *args], input=data,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    return subprocess.run(
+        [sys.executable, str(TOOL), *args], input=data, capture_output=True, timeout=10
+    )
 
 
 def sample(**extra):
-    cell = {"source": "print('星')", "cell_type": "code", "execution_count": None,
-            "outputs": [], "metadata": {}}
+    cell = {
+        "source": "print('星')",
+        "cell_type": "code",
+        "execution_count": None,
+        "outputs": [],
+        "metadata": {},
+    }
     cell.update(extra)
     return json.dumps({"nbformat": 4, "cells": [cell]}).encode()
 
@@ -62,9 +69,11 @@ class CliTests(unittest.TestCase):
             self.assertEqual(out.read_bytes(), b"keep me")
 
     def test_invalid_json_does_not_silently_drop_fields(self):
-        for data in [b'{"nbformat":4,"cells":[],"cells":[]}',
-                     b'{"nbformat":4,"cells":[],"extra":NaN}',
-                     b'{"nbformat":4,"cells":[],"extra":1e999}']:
+        for data in [
+            b'{"nbformat":4,"cells":[],"cells":[]}',
+            b'{"nbformat":4,"cells":[],"extra":NaN}',
+            b'{"nbformat":4,"cells":[],"extra":1e999}',
+        ]:
             self.assertEqual(run("--check", "-", data=data).returncode, 2)
             self.assertFalse(run("-", data=data).stdout)
 

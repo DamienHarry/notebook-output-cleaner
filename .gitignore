@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+.ruff_cache/
+*.pyc
+.ipynb_checkpoints/
+*.ipynb
+!examples/staged.ipynb
+!examples/working.ipynb
+!examples/clean.ipynb
+!examples/wrong-clean.ipynb
