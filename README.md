@@ -8,12 +8,14 @@
 
 You staged a sensor calibration with `gain = 2`. Then you tried `gain = 3` locally. Cleaning the file on disk and staging it again would silently include the experiment. Both possible clean files are **1,369 bytes**.
 
-| Version | Source in cell 2 | Saved outputs | Bytes |
-| --- | --- | ---: | ---: |
-| [Staged snapshot](examples/staged.ipynb) | `gain = 2` | 2 | 2,177 |
-| [Working file](examples/working.ipynb) | `gain = 3` | 2 | 2,179 |
-| [Expected commit](examples/clean.ipynb) | `gain = 2` | 0 | 1,369 |
-| [Cleaned from disk by mistake](examples/wrong-clean.ipynb) | `gain = 3` | 0 | 1,369 |
+| Version | Cell 2 | Bytes |
+| --- | --- | ---: |
+| [Staged](examples/staged.ipynb) | `gain = 2` | 2,177 |
+| [Local](examples/working.ipynb) | `gain = 3` | 2,179 |
+| [Clean staged](examples/clean.ipynb) | `gain = 2` | 1,369 |
+| [Clean local](examples/wrong-clean.ipynb) | `gain = 3` | 1,369 |
+
+Both clean files drop two saved outputs. Only the staged version keeps the intended code.
 
 [Find the changed digit in Notebook Diff Desk](https://damienharry.github.io/ipynb-diff-desk/#clean). Or run the example with Python 3.8+ and Git in a disposable repository. This test stages, previews, cleans and commits the fixture in a temporary directory. It checks the actual commit and the untouched working file.
 
@@ -81,11 +83,9 @@ python notebook_clean.py --check --preserve --summary lesson.ipynb demo.ipynb
 git show :lesson.ipynb | python notebook_clean.py --check --preserve -
 ```
 
-| Exit status | Check mode | Git preview or apply |
-| ---: | --- | --- |
-| 0 | Already clean or no selected notebooks | Completed |
-| 1 | At least one notebook needs cleaning | — |
-| 2 | Usage, input or Git error | Inspect the diagnostic and index |
+- **0** means the check found nothing to clean, or the requested preview or update succeeded.
+- **1** in check mode means at least one notebook needs cleaning.
+- **2** means a usage, input or Git error. Inspect the diagnostic and the index.
 
 The single-file writing command uses 1 for a read or write failure. Batch checks read every input and give errors priority. Paths appear in file-mode diagnostics.
 
@@ -95,7 +95,7 @@ The cleaner clears code-cell `outputs`, resets `execution_count` to `null` and r
 
 The source, Markdown, raw cells, IDs, tags, **attachments** and other metadata stay. They may contain sensitive content. Review them before sharing. Only open notebooks from trusted sources in a notebook client. These scripts never run notebook code.
 
-Inputs are UTF-8 [nbformat 4](https://nbformat.readthedocs.io/en/latest/format_description.html) JSON. Duplicate keys and nonstandard numeric constants are rejected. Preserve mode requires code, Markdown or raw cells with string or string-array sources and object metadata when present. The checks cover the edited fields and structure, not the entire Jupyter schema.
+Inputs are UTF-8 [nbformat 4](https://nbformat.readthedocs.io/en/latest/format_description.html) JSON. Duplicate keys and nonstandard numeric constants are rejected. Preserve mode requires code, Markdown or raw cells with string or string-array sources and object metadata when present. The checks cover the edited fields and structure. Use a full Jupyter schema validator for other requirements.
 
 ## Development
 
