@@ -15,7 +15,7 @@ You staged a sensor calibration with `gain = 2`. Then you tried `gain = 3` local
 | [Clean staged](examples/clean.ipynb) | `gain = 2` | 1,369 |
 | [Clean local](examples/wrong-clean.ipynb) | `gain = 3` | 1,369 |
 
-Both clean files drop two saved outputs. Only the staged version keeps the intended code.
+Both clean files drop two saved outputs. Only the staged version keeps the intended code. [Save a review](#clean-only-the-staged-version) before continuing. If someone stages the experiment in the meantime, `--apply-reviewed` stops before changing any notebook.
 
 [Find the changed digit in Notebook Diff Desk](https://damienharry.github.io/ipynb-diff-desk/#clean). Or run the example with Python 3.8+ and Git in a disposable repository. This test stages, previews, cleans and commits the fixture in a temporary directory. It checks the actual commit and the untouched working file.
 
@@ -50,21 +50,38 @@ Keep [staged_notebooks.py](staged_notebooks.py) and `notebook_clean.py` together
 python /tools/staged_notebooks.py --check --json
 ```
 
-**2. Optionally inspect exact copies.** Choose a new private directory outside the worktree, with an existing parent. Only notebooks that need changes are written. The numbered files, such as `001-staged.ipynb` and `001-clean.ipynb`, include private content. Keep them local. Directory permissions depend on the operating system.
+**2. Save a review.** Choose a new private directory outside the worktree. Its parent must exist. Compare each numbered pair, such as `001-staged.ipynb` and `001-clean.ipynb`. Both copies may contain private information. Open them read-only. A notebook editor can change JSON on save.
 
 ```sh
-python /tools/staged_notebooks.py --preview ../private-notebook-review
+python /tools/staged_notebooks.py --save-review ../private-notebook-review
+python /tools/staged_notebooks.py --check-review ../private-notebook-review
 ```
 
-**3. Update the index when ready.** Inspect the staged diff afterwards. Applying recalculates the plan from the current index. If anyone staged changes since your preview, preview again. Avoid concurrent staging.
+**3. Apply what you reviewed.** The tool reads the index again, recalculates the clean copies and checks every file before updating Git. Pause other staging operations and inspect the diff afterwards.
 
 ```sh
-python /tools/staged_notebooks.py --apply
+python /tools/staged_notebooks.py --apply-reviewed ../private-notebook-review
 python /tools/staged_notebooks.py --check
 git diff --cached
 ```
 
 Use a plain `git commit` after review. **`git add`, `git commit -a` and GUI “stage all” commands can put the local outputs and later edits back into the commit.** A working-tree change after cleaning is expected. If only execution state differed, the notebook may disappear from the staged diff.
+
+### What makes a review stale?
+
+| After saving the review | Result |
+| --- | --- |
+| Edit the working file or stage an unrelated text file | Still matches |
+| Stage a new notebook, even one that is clean | Stop |
+| Rename a staged notebook or change its executable bit | Stop |
+| Run against another index or worktree path | Stop |
+| Change, add or remove a reviewed notebook copy | Stop |
+
+`--check-review` verifies the match without applying it. A matching review can contain outputs that still need removal. Use `--check` to test cleanliness. To recover from a mismatch, inspect the staged diff and save a new review in a fresh directory.
+
+Each review includes `review.stamp`, a SHA-256 digest covering the worktree and index paths, every selected path and mode, and the exact input and output bytes. Only notebooks that need cleaning get file pairs. The cleaner compares those pairs byte for byte and constructs its Git patch exclusively from the current staged content. The stamp can detect accidental drift. Anyone with write access can replace the review. Keep the directory private and use a trusted checkout.
+
+For a simple preview without a stamp, use `--preview NEW_DIR`. For an immediate update of the current selection, use `--apply`. These two commands are independent. Plain `--apply` does not check an earlier preview.
 
 ### What the Git command checks
 
@@ -83,9 +100,9 @@ python notebook_clean.py --check --preserve --summary lesson.ipynb demo.ipynb
 git show :lesson.ipynb | python notebook_clean.py --check --preserve -
 ```
 
-- **0** means the check found nothing to clean, or the requested preview or update succeeded.
+- **0** means the cleanliness check found nothing to remove, or the requested preview, review check or update succeeded.
 - **1** in check mode means at least one notebook needs cleaning.
-- **2** means a usage, input or Git error. Inspect the diagnostic and the index.
+- **2** means a stale or incomplete review, a usage error, an input error or a Git error. Inspect the diagnostic and the index.
 
 The single-file writing command uses 1 for a read or write failure. Batch checks read every input and give errors priority. Paths appear in file-mode diagnostics.
 

@@ -310,3 +310,155 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(self.git("ls-files", "-s"), original)
         with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(base / "shelf.idx")}):
             self.assertEqual(self.git("show", ":other.ipynb"), preserve_bytes(sample())[0])
+
+    def test_only_reviewed_bytes_can_reach_git_even_with_equal_clean_file_sizes(self):
+        def example(name):
+            return (TOOL.parent / "examples" / (name + ".ipynb")).read_bytes()
+
+        path = self.add("PRIVATE_calibration.ipynb", example("staged"))
+        path.write_bytes(example("working"))
+        target = self.folder / "private review"
+        saved = json.loads(self.tool("--save-review", target, "--json").stdout)
+        self.assertEqual(saved["action"], "save-review")
+        self.assertEqual(saved["after_bytes"], 1369)
+        self.assertEqual((target / "001-clean.ipynb").read_bytes(), example("clean"))
+        stamp = (target / "review.stamp").read_bytes()
+        self.assertRegex(stamp, rb"^notebook-review/1 [0-9a-f]{64}\n$")
+        self.assertNotIn(b"PRIVATE", stamp)
+        self.tool("--save-review", target, code=2)
+        # The on-disk experiment is safe until someone stages it again.
+        self.tool("--check-review", target)
+        self.git("add", "--", path.name)
+        other = json.loads(self.tool("--check", "--json", code=1).stdout)
+        self.assertEqual(other["after_bytes"], saved["after_bytes"])
+        self.assertEqual(other["outputs"], saved["outputs"])
+        self.assertNotEqual(example("wrong-clean"), example("clean"))
+        self.tool("--check-review", target, code=2)
+        self.tool("--apply-reviewed", target, code=2)
+        self.assertEqual(self.git("show", ":" + path.name), example("working"))
+        # Restoring exactly the approved selection makes the same review usable.
+        self.add(path.name, example("staged"))
+        path.write_bytes(example("working"))
+        note = self.add("other.txt", b"unrelated")
+        note.write_bytes(b"local")
+        result = self.tool("--apply-reviewed", target, "--json")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["action"], "apply-reviewed")
+        self.assertEqual(report["items"], saved["items"])
+        self.tool("--check-review", target, code=2)
+        self.git("commit", "-qm", "checked")
+        self.assertEqual(self.git("show", "HEAD:" + path.name), example("clean"))
+        self.assertEqual(path.read_bytes(), example("working"))
+        self.assertEqual(self.git("show", "HEAD:other.txt"), b"unrelated")
+        self.assertEqual(note.read_bytes(), b"local")
+
+    def test_review_covers_clean_notebooks_modes_renames_and_the_whole_batch(self):
+        first = self.add("first.ipynb")
+        second = self.add("other.ipynb")
+        clean = self.add("safe.ipynb", preserve_bytes(sample())[0])
+        target = self.folder / "group"
+        self.tool("--save-review", target)
+        self.assertEqual(len(list(target.iterdir())), 5)
+
+        def veto():
+            before = self.git("ls-files", "-sz")
+            self.tool("--apply-reviewed", target, code=2)
+            self.assertEqual(self.git("ls-files", "-sz"), before)
+            self.assertEqual(self.git("show", ":" + first.name), sample())
+
+        self.add(clean.name, preserve_bytes(sample("different"))[0])
+        veto()
+        self.add(clean.name, preserve_bytes(sample())[0])
+        self.git("update-index", "--chmod=+x", "--", second.name)
+        veto()
+        self.git("update-index", "--chmod=-x", "--", second.name)
+        self.git("mv", "--", second.name, "renamed.ipynb")
+        veto()
+        self.git("mv", "--", "renamed.ipynb", second.name)
+        self.tool("--check-review", target)
+        self.add("third.ipynb")
+        veto()
+        self.git("rm", "--cached", "--", "third.ipynb", second.name)
+        veto()
+
+    def test_review_never_applies_modified_missing_or_extra_copies(self):
+        path = self.add()
+        target = self.folder / "group"
+        self.tool("--preview", target)
+        self.tool("--apply-reviewed", target, code=2)
+        target = self.folder / "saved"
+        self.tool("--save-review", target)
+        for item in sorted(target.iterdir()):
+            raw = item.read_bytes()
+            item.write_bytes(raw[:-1] + b"!")
+            self.tool("--apply-reviewed", target, code=2)
+            item.unlink()
+            self.tool("--check-review", target, code=2)
+            item.write_bytes(raw)
+        (target / "999-extra.IPYNB").write_bytes(b"extra")
+        self.tool("--apply-reviewed", target, code=2)
+        self.assertEqual(self.git("show", ":" + path.name), sample())
+
+    def test_review_with_no_changes_and_an_alternate_index(self):
+        target = self.folder / "review"
+        self.tool("--save-review", target)
+        self.assertEqual([p.name for p in target.iterdir()], ["review.stamp"])
+        self.tool("--apply-reviewed", target)
+        self.add()
+        self.tool("--apply-reviewed", target, code=2)
+        target = self.folder / "another"
+        self.tool("--save-review", target)
+        alt = self.folder / "alt.idx"
+        shutil.copyfile(self.root / ".git" / "index", alt)
+        with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(alt)}):
+            self.tool("--check-review", target, code=2)
+            self.tool("--apply-reviewed", target, code=2)
+        self.tool("--check-review", target)
+
+    def test_review_round_trip_from_subfolder_handles_missing_working_file(self):
+        path = self.add("nested/PRIVATE · 讲义.ipynb")
+        path.unlink()
+        target = self.folder / "saved review"
+        self.tool("--save-review", target, cwd=path.parent)
+        (target / "notes.txt").write_text("local notes")
+        self.tool("--check-review", target)
+        self.tool("--apply-reviewed", target, cwd=path.parent)
+        self.assertFalse(path.exists())
+        self.tool("--check")
+
+    def test_review_rejects_private_copies_in_a_worktree_or_behind_links(self):
+        path = self.add()
+        self.tool("--save-review", self.root / "copies", code=2)
+        target = self.folder / "outside"
+        self.tool("--save-review", target)
+        shutil.copytree(target, self.root / "copy")
+        self.tool("--check-review", self.root / "copy", code=2)
+        if os.name == "posix":
+            link = self.folder / "linked"
+            link.symlink_to(target, target_is_directory=True)
+            self.tool("--apply-reviewed", link, code=2)
+            staged_copy = target / "001-staged.ipynb"
+            staged_copy.unlink()
+            staged_copy.symlink_to(path)
+            self.tool("--apply-reviewed", target, code=2)
+            staged_copy.unlink()
+            os.mkfifo(staged_copy)
+            self.tool("--apply-reviewed", target, code=2)
+        self.assertEqual(self.git("show", ":" + path.name), sample())
+
+    def test_change_while_validating_review_is_detected_before_applying(self):
+        self.add("first.ipynb")
+        target = self.folder / "review"
+        self.tool("--save-review", target)
+        original = staged.expect_copy
+
+        def change_during_check(path, data):
+            original(path, data)
+            if path.name == "001-clean.ipynb":
+                self.add("second.ipynb")
+
+        with mock.patch.object(staged, "expect_copy", change_during_check):
+            with self.assertRaises(staged.StageError) as exc:
+                staged.check_review(self.root, staged.inspect(self.root), target)
+            self.assertEqual(exc.exception.code, "changed")
+        self.assertEqual(self.git("show", ":first.ipynb"), sample())

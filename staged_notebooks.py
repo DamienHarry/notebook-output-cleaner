@@ -2,12 +2,14 @@
 """Check the Git index and optionally clear staged Jupyter outputs, leaving local files alone."""
 
 import argparse
-from dataclasses import dataclass
+import hashlib
 import json
 import os
-from pathlib import Path
+import stat
 import subprocess
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 from notebook_clean import preserve_bytes
 
@@ -22,6 +24,7 @@ MESSAGES = {
     "invalid": "A staged file is not a supported UTF-8 nbformat 4 notebook. Check JSON and Git LFS.",
     "limit": "Staged notebook limits exceeded (256 files, 16 MiB each, 64 MiB total).",
     "changed": "The staged selection changed during review. Inspect the index and run again.",
+    "review": "Review missing, incomplete or out of date. Save a new review and inspect it.",
     "apply": "Git could not apply the complete change. Review the index, permissions and lock state.",
     "verify": "Git accepted the update but verification failed. Inspect the index before committing.",
     "preview": "Choose a new private folder outside this worktree. Check for partial preview files.",
@@ -238,23 +241,96 @@ def update(root, books):
         raise StageError("verify") from exc
 
 
-def preview(root, books, destination):
-    """Create private, numbered pairs for a local diff. No Git path is used as an output path."""
+def review_key(root, books):
+    """Bind this worktree and index to every selected input and proposed output.
+
+    Length prefixes keep arbitrary path bytes unambiguous. The stamp is a
+    consistency check for local review, never a signature or a trusted patch.
+    """
+    raw_index = git(root, "rev-parse", "--git-path", "index")
+    if not raw_index.endswith(b"\n"):
+        raise StageError("git")
+    index = root / os.fsdecode(raw_index[:-1])
+    key = hashlib.sha256(b"notebook-review/1\0")
+
+    def add(value):
+        key.update(len(value).to_bytes(8, "big"))
+        key.update(value)
+
+    add(os.fsencode(root.resolve()))
+    add(os.fsencode(index.resolve()))
+    for book in books:
+        for value in (book.path, book.mode, book.before, book.after):
+            add(value)
+    return ("notebook-review/1 " + key.hexdigest() + "\n").encode("ascii")
+
+
+def review_files(books):
+    """Only changed notebooks get numbered files. Clean entries still bind the stamp."""
+    for number, book in enumerate(books, 1):
+        if book.changed:
+            yield f"{number:03d}-staged.ipynb", book.before
+            yield f"{number:03d}-clean.ipynb", book.after
+
+
+def private_location(root, destination, error):
+    if destination.is_symlink():
+        raise StageError(error)
+    target = destination.resolve()
+    base = root.resolve()
+    if target == base or base in target.parents:
+        raise StageError(error)
+    return target
+
+
+def preview(root, books, destination, *, reviewed=False):
+    """Write a private copy, with the optional stamp last to detect incomplete saves."""
     try:
-        if destination.is_symlink():
-            raise StageError("preview")
-        target = destination.resolve()
-        if target == root.resolve() or root.resolve() in target.parents:
-            raise StageError("preview")
+        target = private_location(root, destination, "preview")
         target.mkdir(mode=0o700, parents=False, exist_ok=False)
-        for i, book in enumerate(books, 1):
-            if not book.changed:
-                continue
-            for kind, data in (("staged", book.before), ("clean", book.after)):
-                with (target / f"{i:03d}-{kind}.ipynb").open("xb") as file:
-                    file.write(data)
+        for name, data in review_files(books):
+            with (target / name).open("xb") as file:
+                file.write(data)
+        if reviewed:
+            with (target / "review.stamp").open("xb") as file:
+                file.write(review_key(root, books))
     except (OSError, RuntimeError) as exc:
         raise StageError("preview") from exc
+
+
+def expect_copy(path, data):
+    """Bound reads by the expected size. Reject symlinks, devices and pipes."""
+    entry = path.lstat()
+    if not stat.S_ISREG(entry.st_mode) or entry.st_size != len(data):
+        raise StageError("review")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as file:
+        current = os.fstat(file.fileno())
+        if not stat.S_ISREG(current.st_mode) or not os.path.samestat(entry, current):
+            raise StageError("review")
+        if file.read(len(data) + 1) != data:
+            raise StageError("review")
+
+
+def check_review(root, books, destination):
+    """A review can veto a change. No content from it can enter the Git index."""
+    try:
+        target = private_location(root, destination, "review")
+        expect_copy(target / "review.stamp", review_key(root, books))
+        names = set()
+        for name, data in review_files(books):
+            names.add(name)
+            expect_copy(target / name, data)
+        # Editors may leave unrelated sidecars. An extra notebook is ambiguous.
+        with os.scandir(target) as items:
+            for item in items:
+                if item.name.lower().endswith(".ipynb") and item.name not in names:
+                    raise StageError("review")
+        if snapshot(root) != {b.path: (b.mode, b.oid) for b in books}:
+            raise StageError("changed")
+    except (OSError, RuntimeError) as exc:
+        raise StageError("review") from exc
 
 
 def report(books, action, names):
@@ -291,6 +367,24 @@ def main(argv=None):
     mode.add_argument(
         "--apply", action="store_true", help="clean the staged copies in one Git update"
     )
+    mode.add_argument(
+        "--save-review",
+        type=Path,
+        metavar="NEW_DIR",
+        help="save private preview pairs and a stamp for this staged selection",
+    )
+    mode.add_argument(
+        "--check-review",
+        type=Path,
+        metavar="DIR",
+        help="verify saved pairs against the Git index without writing",
+    )
+    mode.add_argument(
+        "--apply-reviewed",
+        type=Path,
+        metavar="DIR",
+        help="apply only a matching review, using freshly computed staged content",
+    )
     parser.add_argument("--names", action="store_true", help="include private paths in reports")
     parser.add_argument("--json", action="store_true", help="print a machine-readable report")
     args = parser.parse_args(argv)
@@ -298,7 +392,17 @@ def main(argv=None):
     try:
         root = root_from(Path.cwd())
         books = inspect(root)
-        if args.apply:
+        if args.save_review is not None:
+            action = "save-review"
+            preview(root, books, args.save_review, reviewed=True)
+        elif args.check_review is not None:
+            action = "check-review"
+            check_review(root, books, args.check_review)
+        elif args.apply_reviewed is not None:
+            action = "apply-reviewed"
+            check_review(root, books, args.apply_reviewed)
+            update(root, books)
+        elif args.apply:
             update(root, books)
         elif args.preview is not None:
             preview(root, books, args.preview)

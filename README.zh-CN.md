@@ -15,6 +15,8 @@
 | [期望提交的清理版](examples/clean.ipynb) | `gain = 2` | 0 | 1,369 |
 | [误用工作文件的清理版](examples/wrong-clean.ipynb) | `gain = 3` | 0 | 1,369 |
 
+保存核对记录后，即使又暂存了 `gain = 3`，两个清理版的大小和输出数量仍然相同。`--apply-reviewed` 会发现内容已变，在写入前停止整批处理。
+
 [点开 Notebook Diff Desk 找出这个数字](https://damienharry.github.io/ipynb-diff-desk/#clean)。也可下载整个仓库，在项目根目录用 Python 3.8+ 和 Git 运行下面的演示。测试会在临时仓库里完成暂存、预览、清理和提交，再核对实际提交内容及磁盘上的文件。当前仓库的暂存区不受影响。
 
 ```sh
@@ -48,21 +50,38 @@ python notebook_clean.py --check --preserve review.ipynb
 python /tools/staged_notebooks.py --check --json
 ```
 
-**第二步，按需预览。** 指定工作区以外、父目录已存在的新私有目录。只为需要清理的文件生成编号副本，例如 `001-staged.ipynb` 和 `001-clean.ipynb`。两者都可能包含敏感内容，请妥善保管。目录权限受操作系统影响。
+**第二步，保存要核对的版本。** 指定工作区以外、父目录已存在的新私有目录。对照 `001-staged.ipynb` 和 `001-clean.ipynb` 等编号文件。两份副本都可能含有私人数据，请在本地只读打开。编辑器保存时可能会改写文件格式。
 
 ```sh
-python /tools/staged_notebooks.py --preview ../private-notebook-review
+python /tools/staged_notebooks.py --save-review ../private-notebook-review
+python /tools/staged_notebooks.py --check-review ../private-notebook-review
 ```
 
-**第三步，更新暂存区并检查提交内容。** 应用时会重新读取当前暂存区。若预览后又暂存了内容，请重新预览。操作期间避免其他程序并发修改暂存区。
+**第三步，只应用核对过的内容。** 工具会重新读取暂存区，重新计算清理结果，逐份核对后再更新。操作期间请避免同时暂存其他修改。结束后检查提交内容。
 
 ```sh
-python /tools/staged_notebooks.py --apply
+python /tools/staged_notebooks.py --apply-reviewed ../private-notebook-review
 python /tools/staged_notebooks.py --check
 git diff --cached
 ```
 
 核对后用普通的 `git commit` 提交。**再次 `git add`、运行 `git commit -a` 或点「全部暂存」，都可能把输出和后续实验重新带进提交。** 清理后工作区仍显示有改动是正常现象。如果暂存的改动仅涉及执行状态，清理后该文件可能从暂存差异中消失。
+
+### 什么情况下要重新核对？
+
+| 保存记录后的操作 | 结果 |
+| --- | --- |
+| 只改工作文件，或暂存其他文本文件 | 仍然匹配 |
+| 新增暂存的笔记本，即使已经清理 | 停止 |
+| 暂存的笔记本改名或切换可执行权限 | 停止 |
+| 改用另一个暂存区或工作区路径 | 停止 |
+| 修改、新增或移走目录中的笔记本副本 | 停止 |
+
+`--check-review` 只核对记录是否仍然有效。即使核对成功，暂存区仍可能含有输出。用 `--check` 判断是否已经清理。若记录失效，请检查暂存差异，再选新目录重新保存并核对。
+
+`review.stamp` 记录工作区与索引路径、全部选中笔记本的路径和模式、清理前后字节的 SHA-256 摘要。只有需要清理的笔记本会生成编号副本。写入前会逐字节复核副本，实际补丁完全从当前暂存区重新生成。记录用于发现意外变化，能写入目录的人也能替换它。请在可信环境使用并妥善保存副本。
+
+原来的 `--preview 新目录` 仍可生成普通预览，`--apply` 仍会立即处理当前暂存内容。两者相互独立，普通 `--apply` 不会核对之前的副本。
 
 ### Git 模式如何保护已有修改
 
@@ -85,7 +104,7 @@ git show :lesson.ipynb | python notebook_clean.py --check --preserve -
 | ---: | --- | --- |
 | 0 | 无需清理或没有选中文件 | 已完成 |
 | 1 | 至少一份需要清理 | — |
-| 2 | 参数、输入或 Git 错误 | 检查错误提示和暂存区 |
+| 2 | 参数、输入或 Git 错误 | 核对记录失效或处理出错，请检查暂存区 |
 
 单文件写出模式遇到读写错误返回 1。批量检查会读取全部输入，遇到错误时优先返回 2。文件模式的诊断可能记录路径。
 
