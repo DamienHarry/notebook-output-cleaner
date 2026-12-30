@@ -2,7 +2,7 @@
 
 **Commit a clean notebook and keep your local results.** Strip execution state from a new copy or from the version already staged in Git. Keep uncommitted edits, plots and outputs in your working file.
 
-[Single-file CLI](#run-one-python-file) · [中文说明](README.zh-CN.md) · [Try the visual check](https://damienharry.github.io/ipynb-diff-desk/#clean) · [Download source](https://github.com/DamienHarry/notebook-output-cleaner/archive/refs/heads/main.zip) · [Tests](https://github.com/DamienHarry/notebook-output-cleaner/actions/workflows/verify.yml)
+[**Download Python app · v0.1.0**](https://github.com/DamienHarry/notebook-output-cleaner/releases/download/v0.1.0/notebook-clean.pyz) · [First run](#run-one-python-file) · [中文说明](README.zh-CN.md) · [Try the visual check](https://damienharry.github.io/ipynb-diff-desk/#clean) · [Download source](https://github.com/DamienHarry/notebook-output-cleaner/archive/refs/heads/main.zip) · [Tests](https://github.com/DamienHarry/notebook-output-cleaner/actions/workflows/verify.yml)
 
 ## Two clean copies, one wrong digit
 
@@ -25,10 +25,9 @@ python -B -m unittest -v test_staged.IndexTests.test_example_preview_apply_and_c
 
 ## Run one Python file
 
-Build `notebook-clean.pyz` from a trusted checkout using Python 3.8+. It needs no installed packages. The file contains both commands, the MIT license and the four example notebooks. The demo and the Git command require Git 2.30+.
+[Save `notebook-clean.pyz`](https://github.com/DamienHarry/notebook-output-cleaner/releases/download/v0.1.0/notebook-clean.pyz) and use Python 3.8+. It needs no installed packages. The file contains both commands, the MIT license and the four example notebooks. The demo and the Git command require Git 2.30+.
 
 ```sh
-python build_zipapp.py --out notebook-clean.pyz
 python notebook-clean.pyz demo
 ```
 
@@ -36,7 +35,10 @@ The demo uses a temporary Git repository and the four examples above. It checks 
 
 - `python notebook-clean.pyz clean --help` shows the same file options as `python notebook_clean.py`.
 - `python notebook-clean.pyz stage --help` shows the same Git options as `python staged_notebooks.py`. Use the full path to the download when you run it from another repository.
-- `python build_zipapp.py --check notebook-clean.pyz` verifies a download against this checkout without running the download. Match the checkout to its release tag. The builder creates new files only.
+
+[Release notes and SHA-256](https://github.com/DamienHarry/notebook-output-cleaner/releases/tag/v0.1.0) · [Matching source](https://github.com/DamienHarry/notebook-output-cleaner/tree/v0.1.0)
+
+From a trusted checkout of the matching tag, `python build_zipapp.py --check notebook-clean.pyz` verifies the entire download without running it. To build your own copy, use `python build_zipapp.py --out notebook-clean.pyz`. Choose a new filename if you already have the file.
 
 ## Clean a single file
 
