@@ -2,7 +2,7 @@
 
 **让 Git 提交的笔记本只保留需要的内容，本地照常查看图表和运行结果。** 可以另存清理版，也可以只处理已经暂存的版本，保留磁盘上的后续修改。
 
-[English](README.md) · [试用可视化核对](https://damienharry.github.io/ipynb-diff-desk/#clean) · [下载源码](https://github.com/DamienHarry/notebook-output-cleaner/archive/refs/heads/main.zip) · [查看测试](https://github.com/DamienHarry/notebook-output-cleaner/actions/workflows/verify.yml)
+[English](README.md) · [单文件命令行](#单文件命令行) · [试用可视化核对](https://damienharry.github.io/ipynb-diff-desk/#clean) · [下载源码](https://github.com/DamienHarry/notebook-output-cleaner/archive/refs/heads/main.zip) · [查看测试](https://github.com/DamienHarry/notebook-output-cleaner/actions/workflows/verify.yml)
 
 ## 两个清理版一样大，提交哪一个？
 
@@ -22,6 +22,21 @@
 ```sh
 python -B -m unittest -v test_staged.IndexTests.test_example_preview_apply_and_commit_use_only_the_staged_version
 ```
+
+## 单文件命令行
+
+在可信源码目录中用 Python 3.8+ 构建 `notebook-clean.pyz`，无需安装第三方包。文件中包含两套命令、MIT 许可和上面的四份示例。演示和暂存操作需要 Git 2.30+。
+
+```sh
+python build_zipapp.py --out notebook-clean.pyz
+python notebook-clean.pyz demo --zh
+```
+
+演示只使用临时 Git 仓库和内置样例。它先核对暂存了另一个版本后旧记录是否失效，再恢复先前的内容，检查清理后的暂存区和工作文件。全程不运行笔记本单元格。
+
+- `python notebook-clean.pyz clean --help` 使用下文 `notebook_clean.py` 的参数。
+- `python notebook-clean.pyz stage --help` 使用下文 `staged_notebooks.py` 的参数。在其他仓库运行时请写完整路径。
+- 用相同发行版本的源码运行 `python build_zipapp.py --check notebook-clean.pyz`，即可核对整个下载文件，不会执行它。构建命令只写入新文件。
 
 ## 另存一份干净的笔记本
 
